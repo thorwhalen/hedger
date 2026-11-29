@@ -23,6 +23,9 @@ orchestrator and the reflection-cycle skill):
     "n_unexplained_drifts": int,   # drifts NOT explained by the crypto fee
     "fees": {"n": int, "usd": float, "asset_qty": {sym: float}},  # journalled
                                    # fee activities in window (posted late)
+    "recent_reflections": [{...}], # last N sessions (not windowed), oldest
+                                   # first; summary_tail only when not "ok"
+    "n_failed_reflections": int,   # of those, how many are not "ok"
     "latest_positions": [...],     # last positions snapshot, if any
     "fills_sample":     [...],
     "decisions_sample": [...],
@@ -168,6 +171,41 @@ def _fee_summary(fees: list[dict]) -> dict:
     return {"n": len(fees), "usd": usd, "asset_qty": asset_qty}
 
 
+REFLECTION_TAIL_CHARS = 300  # how much of a failed session's summary to keep
+
+
+def _recent_reflections(rows: list[dict], *, n: int, tail_chars: int = REFLECTION_TAIL_CHARS) -> list[dict]:
+    """Return the last ``n`` reflection sessions, oldest first, in short form.
+
+    Not windowed: cycles run every few days, so the last ones are what tell
+    the next session whether its predecessor's work was kept. Rows written
+    before 2026-11-11 have no ``status``; only passing sessions were recorded
+    then, so a missing status reads as ``"ok"``. ``summary_tail`` is kept
+    (truncated) only for non-``ok`` rows, where it is the only clue.
+
+    >>> rows = [{"ts": "2026-11-25T22:06", "tag": "b", "returncode": 0},
+    ...         {"ts": "2026-11-29T22:30", "tag": "c", "status": "rolled_back",
+    ...          "returncode": 1, "summary_tail": "pytest failed: 2 errors"},
+    ...         {"ts": "2026-11-22T22:09", "tag": "a", "status": "ok"}]
+    >>> [(r["tag"], r["status"]) for r in _recent_reflections(rows, n=2)]
+    [('b', 'ok'), ('c', 'rolled_back')]
+    >>> _recent_reflections(rows, n=1)[0]["summary_tail"]
+    'pytest failed: 2 errors'
+    >>> "summary_tail" in _recent_reflections(rows, n=2)[0]
+    False
+    """
+    keep = ("ts", "tag", "status", "returncode", "cost_usd", "cost_over_cap")
+    latest = sorted(rows, key=lambda r: str(r.get("ts") or ""))[-n:] if n > 0 else []
+    out = []
+    for r in latest:
+        short = {k: r.get(k) for k in keep}
+        short["status"] = r.get("status") or "ok"
+        if short["status"] != "ok" and r.get("summary_tail"):
+            short["summary_tail"] = str(r["summary_tail"])[-tail_chars:]
+        out.append(short)
+    return out
+
+
 def _safe_values(mall: Mapping, slot: str):
     """Return mall[slot].values() or () if the slot is missing/unreadable."""
     try:
@@ -189,13 +227,15 @@ def daily_brief(
     day: datetime | None = None,
     fee_rate: float = ALPACA_CRYPTO_FEE_RATE,
     fee_rate_rel_tol: float = FEE_RATE_REL_TOL,
+    n_reflections: int = 5,
 ) -> dict:
     """Compute a human-readable brief of the last 24h of activity.
 
     The agent uses this to decide what to investigate; the schema is
     intentionally minimal and stable so prompts don't break on changes.
     ``fee_rate`` / ``fee_rate_rel_tol`` drive the drift ``cause`` labels
-    (see :func:`_label_drift`).
+    (see :func:`_label_drift`). ``n_reflections`` is how many of the latest
+    reflection sessions to list (see :func:`_recent_reflections`).
     """
     end = day or datetime.now(tz=timezone.utc)
     start = end - timedelta(hours=24)
@@ -274,6 +314,9 @@ def daily_brief(
         if isinstance(v, dict) and _in_window(v.get("ts"), start, end)
     ]
     latest_snapshot = _latest_positions_snapshot(mall)
+    reflections = _recent_reflections(
+        [v for v in _safe_values(mall, "reflections") if isinstance(v, dict)], n=n_reflections
+    )
 
     return {
         "window": {"start": start.isoformat(), "end": end.isoformat()},
@@ -291,6 +334,8 @@ def daily_brief(
         "position_drifts": position_drifts[:20],
         "n_unexplained_drifts": sum(d["cause"] == "unexplained" for d in position_drifts),
         "fees": _fee_summary(fees),
+        "recent_reflections": reflections,
+        "n_failed_reflections": sum(r["status"] != "ok" for r in reflections),
         "latest_positions": (latest_snapshot or {}).get("positions", []),
         "latest_nav": (latest_snapshot or {}).get("nav"),
         "fills_sample": fills[:20],
