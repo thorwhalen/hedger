@@ -174,7 +174,9 @@ def _fee_summary(fees: list[dict]) -> dict:
 REFLECTION_TAIL_CHARS = 300  # how much of a failed session's summary to keep
 
 
-def _recent_reflections(rows: list[dict], *, n: int, tail_chars: int = REFLECTION_TAIL_CHARS) -> list[dict]:
+def _recent_reflections(
+    rows: list[dict], *, n: int, tail_chars: int = REFLECTION_TAIL_CHARS
+) -> list[dict]:
     """Return the last ``n`` reflection sessions, oldest first, in short form.
 
     Not windowed: cycles run every few days, so the last ones are what tell
