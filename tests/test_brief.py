@@ -187,3 +187,35 @@ def test_brief_labels_in_kind_crypto_fee_drift_and_sums_fees():
     assert causes == {"default:BTC/USD": "in_kind_fee", "default:SPY": "unexplained"}
     assert b["n_unexplained_drifts"] == 1
     assert b["fees"] == {"n": 2, "usd": -1.81, "asset_qty": {"default:BTC/USD": -3e-05}}
+
+
+def test_brief_lists_recent_reflections_and_counts_failed():
+    """A rolled-back cycle shows up in the next brief, with its summary tail."""
+    m = mall(tempfile.mkdtemp())
+    m["reflections"][("2026-11-22", "session")] = {
+        "ts": "2026-11-22T22:09:14+00:00", "tag": "reflect-a", "returncode": 0,
+        "summary_tail": "legacy pass, no status field",
+    }
+    m["reflections"][("2026-11-25", "session")] = {
+        "ts": "2026-11-25T22:06:42+00:00", "status": "ok", "tag": "reflect-b",
+        "returncode": 0, "cost_usd": 1.0, "cost_over_cap": False,
+    }
+    m["reflections"][("2026-11-29", "session")] = {
+        "ts": "2026-11-29T22:30:00+00:00", "status": "rolled_back", "tag": "reflect-c",
+        "returncode": 1, "cost_usd": 2.0, "cost_over_cap": True,
+        "summary_tail": "x" * 1000 + "pytest failed",
+    }
+    b = daily_brief(m, n_reflections=2)
+    assert [r["tag"] for r in b["recent_reflections"]] == ["reflect-b", "reflect-c"]
+    assert b["n_failed_reflections"] == 1
+    failed = b["recent_reflections"][-1]
+    assert failed["summary_tail"].endswith("pytest failed")
+    assert len(failed["summary_tail"]) <= 300
+    assert "summary_tail" not in b["recent_reflections"][0]
+    # A legacy row without status counts as a pass.
+    assert daily_brief(m, n_reflections=3)["recent_reflections"][0]["status"] == "ok"
+
+
+def test_brief_without_reflections_slot_is_empty():
+    b = daily_brief({})
+    assert b["recent_reflections"] == [] and b["n_failed_reflections"] == 0

@@ -6,6 +6,33 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-11-29 — The brief lists the last reflection sessions and counts the failed ones
+
+**Scope:** observation (reflection brief). No strategy, sizer, broker or risk-middleware change; nothing on the trading path reads the brief.
+
+**Changed:** `hedger/reflection/monitor.py` (new `_recent_reflections`, with doctests; the brief gains `recent_reflections`, the last N sessions from `mall["reflections"]` oldest first, with `ts`, `tag`, `status`, `returncode`, `cost_usd`, `cost_over_cap`, plus a 300-char `summary_tail` only for non-`ok` rows, and `n_failed_reflections`; `daily_brief` gains the keyword-only `n_reflections`, default 5. The list is not windowed, because cycles run every 3–4 days. Legacy rows without `status` read as `ok`, since only passes were recorded before 2026-11-11.) `tests/test_brief.py` (two tests: a rolled-back cycle shows up with its tail and is counted, and a mall without a `reflections` slot gives an empty list). Both fail on the old code.
+
+**Why:** TODO 1 (first part), carried since 2026-11-11. Since then every cycle writes a row with its outcome, but nothing read them back: a rolled-back or timed-out cycle, or a cost overrun, was visible only to someone who opened `reflections.jsonl` or `journalctl`. The next session now sees whether its predecessor's work was kept, and what it cost, in the brief it is handed.
+
+**Metrics (90-day backtest, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source):** sharpe=-0.397, mdd=-7.14%, n_trades=2697, final NAV 96,093. The brief is not on the backtest path, so these are identical by construction and the "before" run was not repeated; the change from -0.451 on 2026-11-25 is the moving window. `pytest` green (220 passed, 1 skipped). Replaying `daily_brief` on the real journal at today's window gives the same counts as today's brief, plus five `ok` sessions (11-11 to 11-25) and `n_failed_reflections` = 0.
+
+**Learned today (from the brief and the journals):**
+- **A quiet weekend window, and nothing went wrong.** 0 decisions, orders and fills. BTC scored 0.0 all window, by a hair (fast 59,487 vs slow 59,505 at 21:00), and is still held (Question 5). All 24 hourly BTC bars were journalled; 23 in the brief is the window edge again. No `fetch_failed`, no drifts, no news. One trading-stream websocket drop at 22:12 on 11-28, restarted by alpaca-py itself.
+- **SPY and QQQ flipped back to 1.0 at Friday's 21:00 bar** (SPY fast 724.2 > slow 718.4; QQQ 642.8 > 637.8), so the positions held through the flat spell (Question 5) are in line with the signal again. The brief shows no SPY/QQQ signals only because the bar's `ts` is Friday's. Each closed-market hour still re-journals that bar's decisions and logs a `skip_equity_outside_hours` (TODO 2).
+- **`serve` still runs the 2026-11-19 tree**, so today's brief again lacks PR #24's `cause`, `n_unexplained_drifts` and `fees`. PR #25 and this change wait for the same restart.
+- **Alpaca posts `CFEE` again.** None was posted from 11-16 until 11-22, but since then BTC-denominated and USD `CFEE` rows arrive, on 11-22, 11-23, 11-24 and 11-27, some on the day of the trade. That answers the 2026-11-22 watch item: the fee journal can be used for crypto cost again, though the drift label by implied rate is still the faster signal.
+
+**Watch tomorrow:**
+- Takes effect only after a `serve` restart (together with PRs #24 and #25). After it, the brief should carry `recent_reflections` with this session as the last `ok` row. Any non-`ok` row means a cycle's work was discarded or never ran: read its `summary_tail`, then `journalctl -u hedger` around its `ts`.
+
+**TODO (next cycles, in priority order):**
+1. Brief: count `fetch_failed` per symbol (signals vs ticks); flag `avg_price < 0`.
+2. Runner: skip journalling a signal or decision whose bar `ts` was already journalled (stale bar while the market is closed).
+3. Consider `JsonlStore.__setitem__` skip-unchanged.
+4. Carried over: Questions 3, 4 and 5.
+
+---
+
 ## 2026-11-25 — Reconcile counts an order's final fill even when a partial row was journalled first
 
 **Scope:** observation (fill-journal accounting in `reconcile`). No strategy, sizer, broker or risk-middleware change. Orders are submitted exactly as before.
