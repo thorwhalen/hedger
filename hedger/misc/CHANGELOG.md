@@ -6,6 +6,33 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-02 — The brief flags positions whose cost basis is zero or negative
+
+**Scope:** observation (reflection brief). No strategy, sizer, broker or risk-middleware change; nothing on the trading path reads the brief.
+
+**Changed:** `hedger/reflection/monitor.py` (new `_suspect_cost_basis`, with a doctest; the brief gains `suspect_cost_basis`, the held positions of the latest snapshot whose `avg_price <= 0`, each as `symbol`, `qty`, `avg_price`; flat positions and rows without a price are skipped). `tests/test_brief.py` (one new test, a later snapshot with a negative BTC basis flags BTC only; the empty-mall test also expects `[]`). Both fail on the old code.
+
+**Why:** TODO 1 (second half), carried since 2026-10-18. Alpaca paper still reports a negative `avg_price` for BTC/USD, its own cost-basis artefact from the 2026-10-16 sell-down. Nothing on the live path reads it, but every cycle had to notice the sign by eye and re-explain it, and any per-position P&L built on it would be silently wrong. `<= 0` rather than `< 0` because the original `BTCUSD` position carried `0.0`, which is just as unusable.
+
+**Metrics (90-day backtest, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source):** sharpe=-0.385, mdd=-7.14%, n_trades=2597. The brief is not on the backtest path, so before and after are identical by construction and the "before" run was not repeated; the change from -0.397 on 2026-11-29 is the moving window. `pytest` green (221 passed, 1 skipped). Replaying `daily_brief` on the real journal at today's window gives today's counts, flags BTC/USD only, labels both drifts `in_kind_fee` (`n_unexplained_drifts` = 0) and lists five `ok` sessions.
+
+**Learned today (from the brief and the journals):**
+- **A normal weekday, and nothing went wrong.** 53 signals, 45 decisions, 4 orders, 4 fills: three BTC rebalances and one SPY trim back to the 10% target at the 15:00 bar. All three symbols scored 1.0. No `fetch_failed`, no `submit_failed`, no news.
+- **Both drifts are the crypto fee to the digit.** Unexplained / bought = 0.0025 exactly on both BTC buys (23:00 and 10:00), Alpaca's 0.25% in-kind fee. The journalled `CFEE` rows match the first one. Not a bug.
+- **The SPY/QQQ signal counts (15 each, not 7) are TODO 2 again:** each closed-market hour re-journals the last session bar's signal and decision and logs `skip_equity_outside_hours`.
+- **`serve` still runs the 2026-11-19 tree**, so today's brief again lacks the fields of PRs #24 and #26, and PR #25 is not live. This change waits for the same restart.
+
+**Watch tomorrow:**
+- After a `serve` restart: the brief should carry `suspect_cost_basis` with BTC/USD alone. A new symbol in it means a broker-side basis reset worth a look; an empty list means Alpaca repaired the basis.
+
+**TODO (next cycles, in priority order):**
+1. Brief: count `fetch_failed` per symbol. It is only logged today, so this needs the runner to journal it first (runner + monitor).
+2. Runner: skip journalling a signal or decision whose bar `ts` was already journalled (stale bar while the market is closed).
+3. Consider `JsonlStore.__setitem__` skip-unchanged.
+4. Carried over: Questions 3, 4 and 5.
+
+---
+
 ## 2026-11-29 — The brief lists the last reflection sessions and counts the failed ones
 
 **Scope:** observation (reflection brief). No strategy, sizer, broker or risk-middleware change; nothing on the trading path reads the brief.

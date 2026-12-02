@@ -98,6 +98,25 @@ def test_brief_includes_latest_positions_snapshot():
     assert b["latest_positions"][0]["symbol"] == "default:SPY"
 
 
+def test_brief_flags_negative_cost_basis():
+    m = mall(tempfile.mkdtemp())
+    _populate(m)
+    spy = Symbol("SPY", AssetClass.EQUITY)
+    btc = Symbol("BTC/USD", AssetClass.CRYPTO)
+    later = _now_iso(-0.1)  # newer than _populate's snapshot
+    m["positions"][(later, "tick:t1")] = positions_to_snapshot(
+        {
+            spy: Position(symbol=spy, qty=10, avg_price=500),
+            btc: Position(symbol=btc, qty=0.16, avg_price=-467_932.0),
+        },
+        nav=100_000.0,
+        ts=later,
+    )
+    b = daily_brief(m)
+    assert [p["symbol"] for p in b["suspect_cost_basis"]] == [str(btc)]
+    assert b["suspect_cost_basis"][0]["avg_price"] == -467_932.0
+
+
 def test_brief_handles_empty_mall_safely():
     m = mall(tempfile.mkdtemp())
     b = daily_brief(m)
@@ -105,6 +124,7 @@ def test_brief_handles_empty_mall_safely():
     assert b["by_symbol"] == {}
     assert b["unfilled_orders"] == []
     assert b["latest_positions"] == []
+    assert b["suspect_cost_basis"] == []
 
 
 def test_brief_includes_position_drifts():
