@@ -27,6 +27,8 @@ orchestrator and the reflection-cycle skill):
                                    # first; summary_tail only when not "ok"
     "n_failed_reflections": int,   # of those, how many are not "ok"
     "latest_positions": [...],     # last positions snapshot, if any
+    "suspect_cost_basis": [{...}], # held positions whose avg_price <= 0
+                                   # (broker cost-basis artefact; P&L unusable)
     "fills_sample":     [...],
     "decisions_sample": [...],
     "recent_news":      [...]
@@ -208,6 +210,32 @@ def _recent_reflections(
     return out
 
 
+def _suspect_cost_basis(positions: list[dict]) -> list[dict]:
+    """Return the held positions whose ``avg_price`` cannot be a cost basis.
+
+    A long or short position bought at a positive price has ``avg_price > 0``.
+    Alpaca paper can report ``0.0`` (a position opened under another symbol
+    form) or a negative basis (after a partial sell of such a position, the
+    proceeds are subtracted from a zero basis). Nothing on the trading path
+    reads ``avg_price``, but any per-position P&L built on it is wrong, so the
+    brief names these instead of leaving the reader to spot the sign.
+    Flat positions (``qty == 0``) and rows without an ``avg_price`` are skipped.
+
+    >>> _suspect_cost_basis([
+    ...     {"symbol": "default:BTC/USD", "qty": 0.16, "avg_price": -467932.0},
+    ...     {"symbol": "default:SPY", "qty": 13.3, "avg_price": 751.3},
+    ...     {"symbol": "default:ETH/USD", "qty": 0.0, "avg_price": -5.0},
+    ...     {"symbol": "default:QQQ", "qty": 2.0, "avg_price": 0.0}])
+    [{'symbol': 'default:BTC/USD', 'qty': 0.16, 'avg_price': -467932.0}, {'symbol': 'default:QQQ', 'qty': 2.0, 'avg_price': 0.0}]
+    """
+    out = []
+    for p in positions:
+        qty, avg = p.get("qty"), p.get("avg_price")
+        if qty and avg is not None and float(avg) <= 0.0:
+            out.append({"symbol": p.get("symbol"), "qty": qty, "avg_price": avg})
+    return out
+
+
 def _safe_values(mall: Mapping, slot: str):
     """Return mall[slot].values() or () if the slot is missing/unreadable."""
     try:
@@ -316,6 +344,7 @@ def daily_brief(
         if isinstance(v, dict) and _in_window(v.get("ts"), start, end)
     ]
     latest_snapshot = _latest_positions_snapshot(mall)
+    latest_positions = (latest_snapshot or {}).get("positions", [])
     reflections = _recent_reflections(
         [v for v in _safe_values(mall, "reflections") if isinstance(v, dict)], n=n_reflections
     )
@@ -338,7 +367,8 @@ def daily_brief(
         "fees": _fee_summary(fees),
         "recent_reflections": reflections,
         "n_failed_reflections": sum(r["status"] != "ok" for r in reflections),
-        "latest_positions": (latest_snapshot or {}).get("positions", []),
+        "latest_positions": latest_positions,
+        "suspect_cost_basis": _suspect_cost_basis(latest_positions),
         "latest_nav": (latest_snapshot or {}).get("nav"),
         "fills_sample": fills[:20],
         "decisions_sample": decisions[:20],
