@@ -5,8 +5,6 @@ Each of these is a thin function over the package surface, suitable for
 to `_dispatch_funcs`.
 """
 
-from __future__ import annotations
-
 import json
 import sys
 from datetime import datetime, timedelta, timezone
