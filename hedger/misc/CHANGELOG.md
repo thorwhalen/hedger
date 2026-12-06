@@ -6,6 +6,33 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-06 — The JSON-lines journals stop appending a value that has not changed
+
+**Scope:** observation (journal storage). No strategy, sizer, broker or risk-middleware change; every reader sees exactly the same mapping as before.
+
+**Changed:** `hedger/data/stores.py` (`JsonlStore.__setitem__` skips the append when the key already holds a value equal in JSON form; new `_json_equal`; doctests for both). `tests/test_stores.py` (new: an identical rewrite, in the same process and after a reload, adds no line; a changed value is appended and wins on reload). The first test fails on the old code.
+
+**Why:** TODO 3, plus part of TODO 2. Over this weekend each hourly tick re-wrote Friday's last SPY and QQQ signal: 46 rows for one bar each. Across the live journal, 3,788 of 15,285 signal rows and 2,753 of 7,216 decision rows re-write a value identical to the one already stored for that key. They carry no information but grow the files and the `serve` start-up load. Positions, fills, orders, drifts and fees have no such rows, so nothing else changes. One trade-off: a process whose in-memory copy is stale and re-writes the old value no longer overrides a newer row from another process. Only `serve` writes the trading slots, so this does not happen today.
+
+**Metrics (90-day backtest, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source):** sharpe=-0.574, mdd=-8.64%, n_trades=2631, final NAV 93,970. The store is not on the backtest path, so before and after are identical by construction and the "before" run was not repeated. The drop from -0.385 on 2026-12-02 is the moving window (BTC fell from about 59k to 46k). `pytest` green (223 passed, 1 skipped).
+
+**Learned today (from the brief and the journals):**
+- **`serve` was restarted on 2026-12-04 06:32**, so PRs #24 to #27 are live. Today's brief carries `cause`, `fees`, `recent_reflections` (five `ok`) and `suspect_cost_basis` (BTC/USD alone, as expected).
+- **A quiet weekend window.** 23 BTC signals, 4 decisions: BTC scored 1.0 from 18:00. A buy at 18:32 lifted BTC back to the 10% cap, and a small trim followed at 20:32 once the price rose. Two fees for one move is Question 4 again.
+- **The one drift is the 0.25% in-kind fee** (implied rate 0.0025000), `n_unexplained_drifts` = 0. No `CFEE` was posted in the window; Alpaca posts it with a lag, as before.
+- **The remaining stale-bar copies are not exact duplicates.** Of the 46 SPY rows, 5 distinct values remain: four differ only in the last float digits of `fast_ma`/`slow_ma` (summation order), and one reflects a revised bar. The exact skip cannot catch those, so TODO 2 still stands.
+
+**Watch tomorrow:**
+- Takes effect only after a `serve` restart. After it, a closed-market night should add at most a handful of SPY/QQQ signal rows per bar, not one per hour. `signals.jsonl` and `decisions.jsonl` should grow more slowly; the brief's counts should not change.
+
+**TODO (next cycles, in priority order):**
+1. Runner: skip a signal or decision for a bar `ts` that is already journalled while the market is closed, or round the MA values in the signal `meta`, to catch the float-noise copies.
+2. Journal `fetch_failed` in the runner, then count it per symbol in the brief.
+3. Optional owner chore, with `serve` stopped: compact `news.jsonl` (62,233 of 66,969 rows are redundant copies left over from before PR #20) and the signal/decision journals by loading each store and calling `_flush()`.
+4. Carried over: Questions 3, 4 and 5.
+
+---
+
 ## 2026-12-02 — The brief flags positions whose cost basis is zero or negative
 
 **Scope:** observation (reflection brief). No strategy, sizer, broker or risk-middleware change; nothing on the trading path reads the brief.

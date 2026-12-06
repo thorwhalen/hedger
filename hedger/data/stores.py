@@ -92,14 +92,32 @@ class JsonlStore(MutableMapping):
         return self._load()[k]
 
     def __setitem__(self, k, v):
-        self._load()[k] = v
+        """Store ``v`` under ``k``, appending a line only when the value changed.
+
+        Rewriting a key with a value equal (after JSON round-trip) to the one
+        already stored is a no-op on disk: the live runner re-journals the same
+        signal and decision every hour while the equity market is closed, and
+        those copies carried no information.
+
+        >>> import tempfile; d = tempfile.mkdtemp()
+        >>> s = JsonlStore(Path(d) / 'x.jsonl')
+        >>> s['k'] = {'a': 1}; s['k'] = {'a': 1}
+        >>> len(s.path.read_text().splitlines())
+        1
+        >>> s['k'] = {'a': 2}
+        >>> len(s.path.read_text().splitlines()), s['k']
+        (2, {'a': 2})
+        """
+        cache = self._load()
+        line = json.dumps(
+            {"__key__": list(k) if isinstance(k, tuple) else k, "value": v}, default=str
+        )
+        if k in cache and _json_equal(cache[k], json.loads(line)["value"]):
+            return
+        cache[k] = v
         # Append-only fast path; rewrite happens on delete or close.
         with self.path.open("a") as f:
-            f.write(
-                json.dumps(
-                    {"__key__": list(k) if isinstance(k, tuple) else k, "value": v}, default=str
-                )
-            )
+            f.write(line)
             f.write("\n")
 
     def __delitem__(self, k):
@@ -111,6 +129,20 @@ class JsonlStore(MutableMapping):
 
     def __len__(self) -> int:
         return len(self._load())
+
+
+def _json_equal(stored, decoded) -> bool:
+    """True when ``stored`` serialises to the same JSON as ``decoded``.
+
+    ``stored`` may be the original Python value (set in this process) or one
+    already decoded from disk, so both are compared in their JSON form.
+
+    >>> _json_equal({'t': (1, 2)}, {'t': [1, 2]})
+    True
+    >>> _json_equal({'x': 1.0}, {'x': 1.0000001})
+    False
+    """
+    return json.loads(json.dumps(stored, default=str)) == decoded
 
 
 def _to_hashable(v):
