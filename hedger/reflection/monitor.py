@@ -14,7 +14,9 @@ orchestrator and the reflection-cycle skill):
     "signals_by_strategy": {strategy_name: count},
     "by_symbol": {
         "SYM": {"signals": int, "fills": int, "buy_qty": float,
-                "sell_qty": float, "notional_traded": float}
+                "sell_qty": float, "notional_traded": float,
+                "bar_hours_utc": [int]}    # hours of the scored bars
+                                           # (absent when no signal)
     },
     "approx_realized_cash_change": float,
     "unfilled_orders":  [{...}],   # in-window orders with no fill in window
@@ -236,6 +238,30 @@ def _suspect_cost_basis(positions: list[dict]) -> list[dict]:
     return out
 
 
+def _bar_hours_utc(signals: list[dict]) -> dict[str, list[int]]:
+    """Return, per symbol, the sorted UTC hours of the bars it was scored on.
+
+    The data feed decides which hours an equity trades: until 2026-12-04
+    Alpaca's default feed gave SPY/QQQ bars at 09:00-00:00 UTC only, and from
+    2026-12-07 it adds the overnight session (02:00-08:00 UTC). Such a change
+    shifts what a bar-count lookback means, so the brief shows the hours.
+    A signal's ``ts`` is its bar's ``ts``; unparsable ones are skipped.
+
+    >>> _bar_hours_utc([
+    ...     {"symbol": "default:SPY", "ts": "2026-12-09T14:00:00+00:00"},
+    ...     {"symbol": "default:SPY", "ts": "2026-12-09T03:00:00+00:00"},
+    ...     {"symbol": "default:SPY", "ts": "2026-12-08T14:00:00+00:00"},
+    ...     {"symbol": "default:QQQ", "ts": "not a time"}])
+    {'default:SPY': [3, 14]}
+    """
+    hours: dict[str, set[int]] = {}
+    for s in signals:
+        ts = _coerce_ts(s.get("ts") or "")
+        if ts is not None:
+            hours.setdefault(s["symbol"], set()).add(ts.astimezone(timezone.utc).hour)
+    return {sym: sorted(h) for sym, h in hours.items()}
+
+
 def _safe_values(mall: Mapping, slot: str):
     """Return mall[slot].values() or () if the slot is missing/unreadable."""
     try:
@@ -300,6 +326,8 @@ def daily_brief(
     for s in signals:
         d = by_symbol_stats.setdefault(s["symbol"], _empty_symbol_stats())
         d["signals"] += 1
+    for sym, hours in _bar_hours_utc(signals).items():
+        by_symbol_stats[sym]["bar_hours_utc"] = hours
     for fl in fills:
         d = by_symbol_stats.setdefault(fl["symbol"], _empty_symbol_stats())
         d["fills"] += 1

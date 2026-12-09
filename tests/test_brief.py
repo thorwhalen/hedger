@@ -239,3 +239,22 @@ def test_brief_lists_recent_reflections_and_counts_failed():
 def test_brief_without_reflections_slot_is_empty():
     b = daily_brief({})
     assert b["recent_reflections"] == [] and b["n_failed_reflections"] == 0
+
+
+def test_brief_lists_bar_hours_per_symbol():
+    """An overnight equity bar shows up as its UTC hour; a symbol without
+    signals in the window has no ``bar_hours_utc``."""
+    m = mall(tempfile.mkdtemp())
+    end = datetime(2026, 12, 9, 22, tzinfo=timezone.utc)
+    for h in (3, 14, 15):
+        ts = end.replace(hour=h).isoformat()
+        m["signals"][("sma_crossover", "default:SPY", ts)] = {
+            "ts": ts, "score": 0.0, "strategy": "sma_crossover", "symbol": "default:SPY",
+        }
+    m["fills"][("run-1", "b1")] = {
+        "ts": end.replace(hour=15).isoformat(), "order_id": "b1", "symbol": "default:QQQ",
+        "side": "buy", "qty": 1.0, "price": 600.0, "fee": 0.0, "venue": "alpaca",
+    }
+    b = daily_brief(m, day=end)
+    assert b["by_symbol"]["default:SPY"]["bar_hours_utc"] == [3, 14, 15]
+    assert "bar_hours_utc" not in b["by_symbol"]["default:QQQ"]

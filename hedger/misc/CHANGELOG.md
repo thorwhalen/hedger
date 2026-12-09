@@ -6,6 +6,33 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-09 — The brief lists the UTC hours of each symbol's bars, after Alpaca added the overnight session
+
+**Scope:** observation (reflection brief). No strategy, sizer, broker or risk-middleware change; nothing on the trading path reads the brief.
+
+**Changed:** `hedger/reflection/monitor.py` (new `_bar_hours_utc`, with a doctest; each `by_symbol` entry that has signals in the window gains `bar_hours_utc`, the sorted UTC hours of the bars it was scored on). `tests/test_brief.py` (one new test: an overnight bar shows up as hour 3, and a symbol with fills but no signals has no field). It fails on the old code. `hedger/misc/docs/QUESTIONS.md` (Question 7).
+
+**Why:** Today's surprise. From 2026-12-07 Alpaca's default stock-bar feed returns SPY/QQQ bars for the overnight session (02:00-08:00 UTC), 22-23 bars a weekday instead of 16. hedger sets no `feed=`, and alpaca-py has not changed since May, so the change came from Alpaca's side and nothing in the brief showed it: a higher SPY/QQQ signal count looked like the stale-bar re-journalling of TODO 1. The 20/50 SMA is a bar count, so its lookback shrank from about 3 days to about 2, partly onto thin prints (0.45% of SPY's and 1.7% of QQQ's volume since 12-07). Recomputing the score without those bars changes QQQ on 4 of 45 non-overnight bars since 12-07, including the 18:00 and 19:00 UTC bars today (0 with them, 1 without). SPY is not affected. Whether to filter them changes trading inputs, so it is Question 7 for the owner; this change only makes the bar shape visible.
+
+**Metrics (90-day backtest, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source):** sharpe=-0.469, mdd=-8.64%, n_trades=2617, final NAV 94,881. The brief is not on the backtest path, so before and after are identical by construction; the change from -0.574 on 2026-12-06 is the moving window. `pytest` green (224 passed, 1 skipped). Replaying `daily_brief` on the real journal at today's window gives today's counts, with SPY and QQQ at hours 0, 2-21 and 23, and BTC at 0-21 and 23. Hour 22 is missing for all three because that bar sits on the window's start edge.
+
+**Learned today (from the brief and the journals):**
+- **SPY scored 0.0 all window** (fast about 721.9 vs slow just above), so it had no decisions and no orders. The position is held (Question 5).
+- **BTC churned around its 10% cap:** three trims (10:32, 13:32, 15:32) as the price rose from about 48.7k to 50.7k, one buy at 19:32 after a dip, and another trim at 21:32. That makes five round-the-cap trades, each paying the 0.25% in-kind fee. This is Question 4 (rebalance band) again, now at a larger scale.
+- **Both drifts are the in-kind fee** (implied rate 0.00250), `n_unexplained_drifts` = 0. Two fee rows were journalled. No news (the SPY/QQQ news feed has been empty upstream since November).
+- **`serve` still runs the 2026-12-04 tree**, so PR #28 (skip unchanged journal values) is not live. The duplicated SPY 00:00 signal row today is float noise that #28 would not catch either (TODO 1).
+
+**Watch tomorrow:**
+- Takes effect after a `serve` restart, together with #28. After the restart, SPY and QQQ should list hours 0, 2-21 and 23 on a weekday. If hours 2-8 disappear, Alpaca reverted the feed. If they shrink to 13-20, the feed went regular-session only. Either way, read Question 7.
+
+**TODO (next cycles, in priority order):**
+1. Once Question 7 is answered: pin `feed=` and/or add a `sessions=` filter keyword to `AlpacaSource.bars`, then backtest both shapes.
+2. Runner: skip a signal or decision for a bar `ts` that is already journalled while the market is closed, or round the MA values in the signal `meta` (float-noise copies).
+3. Journal `fetch_failed` in the runner, then count it per symbol in the brief.
+4. Carried over: Questions 3, 4, 5, and now 7.
+
+---
+
 ## 2026-12-06 — The JSON-lines journals stop appending a value that has not changed
 
 **Scope:** observation (journal storage). No strategy, sizer, broker or risk-middleware change; every reader sees exactly the same mapping as before.
