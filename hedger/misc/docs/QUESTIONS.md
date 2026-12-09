@@ -2,6 +2,10 @@
 
 Written by reflection cycles when something was unclear and the safe choice was to leave the system unchanged (see `.claude/skills/reflection-cycle/SKILL.md`). Newest first. Delete a question once answered, and record the answer in `CHANGELOG.md` or `ARCHITECTURE.md`.
 
+## 2026-12-09
+
+7. **Should equity strategies see the overnight session?** From 2026-12-07, Alpaca's default stock-bar feed (hedger sets no `feed=`) returns SPY/QQQ hourly bars at 02:00-08:00 UTC as well: 22-23 bars a weekday instead of 16. alpaca-py did not change (0.43.4, installed in May), so this happened on Alpaca's side. `sma_crossover`'s 20/50 lookback is a bar count, so it now covers about 2 days instead of about 3, and part of it is thin prints: since 12-07 the overnight bars carry 0.45% of SPY's and 1.7% of QQQ's volume. It already changes the live signal: QQQ's score differs on 4 of 45 non-overnight bars since 12-07 (0 instead of 1 at the 18:00 and 19:00 UTC bars on 12-09), SPY's on none. Backtests fetch the same feed, so from now on they mix the two bar shapes. Options: (a) keep it (24/5 bars are the new normal); (b) drop bars outside a session window in `AlpacaSource.bars` (a `sessions=` keyword, live and backtest alike); (c) pin `feed=` explicitly in `AlpacaSource` so a future server-side change cannot alter the bars silently, then choose (a) or (b). The reflection cycle proposes (c)+(b), with the window as a keyword it can backtest, and will not change trading inputs until you choose. Since 2026-12-09 the brief shows each symbol's `bar_hours_utc`, so a change like this one is visible in the brief.
+
 ## 2026-10-21
 
 Question 6 (restart `hedger serve` on the HOME fixes) was resolved by the 2026-10-24 restart: the 2026-10-25 snapshot commit landed and that session had a shell. See `CHANGELOG.md`.
