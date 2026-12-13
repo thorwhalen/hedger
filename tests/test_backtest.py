@@ -33,3 +33,19 @@ def test_backtest_runs_and_reports_nav():
     assert "final_nav" in summary
     assert summary["final_nav"] > 0
     # We don't assert profitability — just that the engine runs end-to-end.
+
+
+def test_backtest_skips_dust_rebalances_like_live():
+    """Small drift around the 10% target is not traded, as in the live runner.
+
+    Before the shared ``min_trade_notional`` threshold, the backtest re-traded
+    every cent of drift, so its trade count overstated what paper would do.
+    """
+    sym = Symbol("FAKE", AssetClass.EQUITY)
+    bars = {sym: _synth_bars(120)}
+    strat = get("sma_crossover")
+    every_drift = backtest_simple(strat, bars, fee_bps=2, slippage_bps=1, min_trade=lambda nav: 0.0)
+    like_live = backtest_simple(strat, bars, fee_bps=2, slippage_bps=1)
+    n_all, n_live = len(every_drift.trades), len(like_live.trades)
+    assert n_live >= 1  # the entry is still taken
+    assert n_live < n_all  # sub-threshold rebalances are skipped

@@ -22,7 +22,7 @@ import pandas as pd
 
 from hedger.base import Bar, Decision, Position, Sizer, Strategy, Symbol, utc_now
 from hedger.execution.brokers import PaperBroker
-from hedger.execution.sizing import equal_weight_sizer
+from hedger.execution.sizing import equal_weight_sizer, min_trade_notional
 from hedger.util import get_logger
 
 log = get_logger("hedger.backtest")
@@ -55,11 +55,16 @@ def backtest_simple(
     slippage_bps: float = 2.0,
     decision_middleware: Callable[[Decision], Decision | None] | None = None,
     context_fn: Callable[[datetime], dict] | None = None,
+    min_trade: Callable[[float], float] = min_trade_notional,
 ) -> BacktestResult:
     """Walk forward bar-by-bar, calling strategy and acting via PaperBroker.
 
     `bars` must have aligned timestamps. The backtester does not align for
     you (intentionally — alignment policy is a domain decision).
+
+    `min_trade(nav)` is the dust threshold: a rebalance whose notional is
+    below it is skipped, exactly as the live runner skips it. Pass
+    ``lambda nav: 0.0`` to trade every drift.
     """
     timestamps = sorted({b.ts for series in bars.values() for b in series})
     if not timestamps:
@@ -112,7 +117,7 @@ def backtest_simple(
             if px <= 0:
                 continue
             qty = delta_notional / px
-            if abs(qty) < 1e-9:
+            if abs(qty) < 1e-9 or abs(delta_notional) < min_trade(nav):
                 continue
             from hedger.base import Order, Side, OrderType
 

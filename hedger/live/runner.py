@@ -50,7 +50,7 @@ from hedger.data.stores import (
 )
 from hedger.execution.brokers import AlpacaBroker, is_partial_fill, make_broker
 from hedger.execution.risk import default_risk_middleware
-from hedger.execution.sizing import equal_weight_sizer
+from hedger.execution.sizing import equal_weight_sizer, min_trade_notional
 from hedger.notify import LogNotifier, Notifier, make_notifier
 from hedger.strategies import get as get_strategy
 from hedger.tax import get_policy
@@ -589,7 +589,7 @@ class Runner:
             current_qty = (current.qty if current else 0.0) + pending.get(d.symbol, 0.0)
             current_notional = current_qty * px
             qty = (target_notional - current_notional) / px
-            if abs(qty * px) < max(1.0, 0.0005 * nav):  # ignore dust trades
+            if abs(qty * px) < min_trade_notional(nav):  # ignore dust trades
                 continue
             if not market_open and d.symbol.asset_class is not AssetClass.CRYPTO:
                 n_skipped_market_closed += 1

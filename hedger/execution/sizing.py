@@ -37,6 +37,27 @@ def equal_weight_sizer(
         )
 
 
+def min_trade_notional(
+    nav: float,
+    *,
+    floor: float = 1.0,
+    nav_frac: float = 0.0005,
+) -> float:
+    """Smallest order notional worth sending: ``max(floor, nav_frac * nav)``.
+
+    The single threshold below which a rebalance is treated as dust, shared by
+    the live runner and ``backtest_simple`` so both skip the same trades.
+
+    >>> min_trade_notional(100_000)
+    50.0
+    >>> min_trade_notional(1_000)
+    1.0
+    >>> min_trade_notional(100_000, nav_frac=0.01)
+    1000.0
+    """
+    return max(floor, nav_frac * nav)
+
+
 def kelly_capped_sizer(
     signals: Iterable[Signal],
     *,
