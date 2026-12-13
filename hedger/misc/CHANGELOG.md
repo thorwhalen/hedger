@@ -6,6 +6,37 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-13 — The backtest skips dust rebalances with the same threshold as the live runner
+
+**Scope:** observation (backtest/paper parity). The live trading path is unchanged: the runner's threshold moved into a shared helper with identical values. No strategy, sizer default or risk-middleware change.
+
+**Changed:** `hedger/execution/sizing.py` (new `min_trade_notional(nav, *, floor=1.0, nav_frac=0.0005)`, with doctests: the one dust threshold). `hedger/live/runner.py` (uses it instead of the inline `max(1.0, 0.0005 * nav)`). `hedger/backtest/engine.py` (`backtest_simple` gains the keyword-only `min_trade`, default `min_trade_notional`, and skips a rebalance whose notional is below it). `tests/test_backtest.py` (one test: the default skips sub-threshold rebalances that `min_trade=lambda nav: 0.0` would trade; it fails on the old code).
+
+**Why:** Drift between backtest and paper. Live skips any order under max($1, 0.05% of NAV), about $48 today, but `backtest_simple` only skipped `|qty| < 1e-9`, so it re-traded every cent of drift around the 10% target. Every 90-day `n_trades` since May (2600+) described a bot paper never was: about nine in ten of those trades are ones live would drop. It also leaves one seam for Question 4: a rebalance band is now one keyword on both paths, which a cycle can sweep in the backtest before the owner decides anything for live.
+
+**Metrics (90-day backtest, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source, same window):**
+- Before: sharpe=-0.517, mdd=-8.64%, n_trades=2653, final NAV 94,214
+- After:  sharpe=-0.516, mdd=-8.63%, n_trades=281, final NAV 94,229
+
+Both risk metrics improve slightly; the trade count falls by 89%. The backtest still charges 5 bps, not BTC's 0.25% in-kind fee, so the gap would be larger with the real fee. `pytest` green (226 passed, 1 skipped, including the new test and doctests). `grep risk_budget hedger/` unchanged.
+
+**Learned today (from the brief):**
+- **A weekend window:** BTC alone, 23 signals (hour 22 is the window edge), all scoring 1.0, so every decision was the 10% target. Five fills (two buys, three trims) churned around the cap as the price moved between about 47.5k and 48.4k, each paying the 0.25% in-kind fee: Question 4 again.
+- **Both drifts are the in-kind fee** (implied rate 0.00250), `n_unexplained_drifts` = 0. No fee rows journalled in the window and no news.
+- **`serve` has been restarted since 12-09:** the brief carries `bar_hours_utc`, so PRs #28 and #30 are live.
+
+**Watch tomorrow:**
+- Nothing on the live path changes. The next cycle's 90-day `n_trades` should be in the hundreds, not thousands; compare it with the brief's daily fill counts (about 5 a day on BTC, a few on SPY/QQQ on weekdays) rather than with older entries.
+
+**TODO (next cycles, in priority order):**
+1. Sweep `min_trade` (e.g. `nav_frac` 0.0005, 0.0025, 0.005, 0.01) in the backtest, with `fee_bps` set to 25 for BTC, and put the table into Question 4.
+2. After Question 7: pin `feed=` and/or add a `sessions=` filter to `AlpacaSource.bars`, and backtest both shapes.
+3. Runner: skip float-noise re-journalling of stale bars while the market is closed.
+4. Journal `fetch_failed` in the runner, then count it per symbol in the brief.
+5. Carried over: Questions 3, 4, 5 and 7.
+
+---
+
 ## 2026-12-09 — The brief lists the UTC hours of each symbol's bars, after Alpaca added the overnight session
 
 **Scope:** observation (reflection brief). No strategy, sizer, broker or risk-middleware change; nothing on the trading path reads the brief.
