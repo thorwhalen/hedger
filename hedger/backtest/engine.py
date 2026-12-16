@@ -51,7 +51,7 @@ def backtest_simple(
     *,
     sizer: Sizer = equal_weight_sizer,
     starting_cash: float = 100_000.0,
-    fee_bps: float = 5.0,
+    fee_bps: float | Callable[[Symbol], float] = 5.0,
     slippage_bps: float = 2.0,
     decision_middleware: Callable[[Decision], Decision | None] | None = None,
     context_fn: Callable[[datetime], dict] | None = None,
@@ -65,6 +65,10 @@ def backtest_simple(
     `min_trade(nav)` is the dust threshold: a rebalance whose notional is
     below it is skipped, exactly as the live runner skips it. Pass
     ``lambda nav: 0.0`` to trade every drift.
+
+    `fee_bps` is one rate or a function of the symbol; pass
+    :func:`hedger.execution.brokers.alpaca_fee_bps` to charge what the
+    Alpaca paper account charges (0 on equities, 25 bps on crypto).
     """
     timestamps = sorted({b.ts for series in bars.values() for b in series})
     if not timestamps:
