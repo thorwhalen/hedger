@@ -6,6 +6,37 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-16 — The backtest can charge Alpaca's fees per symbol, and Question 4 gets its sweep table
+
+**Scope:** observation (backtest/paper parity). The default flat 5 bps is unchanged, so every existing backtest gives the same numbers. Nothing on the live path changes: the live broker is `alpaca:paper`, not `PaperBroker`. No strategy, sizer default or risk-middleware change.
+
+**Changed:** `hedger/execution/brokers.py` (new `alpaca_fee_bps(symbol, *, crypto_bps=25.0, other_bps=0.0)`, with doctests; `PaperBroker.fee_bps` may now be a function of the symbol, with a doctest). `hedger/backtest/engine.py` (`backtest_simple`'s `fee_bps` accepts the same, documented). `tests/test_backtest.py` (one test: with `alpaca_fee_bps` the equity pays no fee and the crypto pair does; the flat default still charges both). `hedger/misc/docs/QUESTIONS.md` (Question 4 gains the sweep table).
+
+**Why:** TODO 1 from 2026-12-13. The backtest charged 5 bps on every trade, but Alpaca charges SPY/QQQ nothing and BTC 0.25% in kind, so a rebalance-band sweep could not price the trades it removes. One seam, defaulting to the old flat rate.
+
+**Metrics (90-day backtest, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source, same window):**
+- Before (flat 5 bps): sharpe=-0.701, mdd=-9.13%, n_trades=280, fees $29, final NAV 92,128
+- After (`fee_bps=alpaca_fee_bps`): sharpe=-0.705, mdd=-9.15%, n_trades=280, fees $75, final NAV 92,084
+
+The after run is slightly worse because it is more honest, not because anything regressed. Sweep of `min_trade_notional(nav_frac=…)` with Alpaca fees: 0.0005 (today) 280 trades, sharpe -0.705; 0.0025 36, -0.705; 0.005 15, -0.705; **0.01 6, -0.698, mdd -9.01%**; 0.02 5, -0.706, mdd -8.98%. At 1% of NAV both risk metrics improve and trades fall by 98%. The money is small (about $160 over 90 days) because the bot mostly holds. The table is in Question 4. `pytest --doctest-modules` green (281 passed, 1 skipped). `grep risk_budget hedger/` unchanged.
+
+**Learned today (from the brief):**
+- **A quiet weekday:** 67 signals, 1 decision, 0 orders, 0 fills, no drifts, no fees, no news. SPY and BTC scored 0.0 all window.
+- **QQQ crossed up at the 21:00 bar** (fast 634.28 vs slow 633.89). The decision was its 10% target, about $19 from the position already held, under today's ~$47 dust threshold, so no order. That is correct behaviour.
+- **Unrealised losses keep growing on flat signals:** SPY ~693 against a 750 basis and QQQ ~634 against 705. A flat score still does not exit (Question 5).
+
+**Watch tomorrow:**
+- Nothing on the live path changes. If QQQ keeps scoring 1.0, expect no QQQ orders unless it drifts more than ~$47 from 10%.
+
+**TODO (next cycles, in priority order):**
+1. Have `hedger backtest` pick `alpaca_fee_bps` when the configured broker is Alpaca, so CLI numbers use the real fee schedule.
+2. After Question 7: pin `feed=` and/or add a `sessions=` filter to `AlpacaSource.bars`, and backtest both shapes.
+3. Runner: skip float-noise re-journalling of stale bars while the market is closed.
+4. Journal `fetch_failed` in the runner, then count it per symbol in the brief.
+5. Carried over: Questions 3, 4 (now with evidence), 5 and 7.
+
+---
+
 ## 2026-12-13 — The backtest skips dust rebalances with the same threshold as the live runner
 
 **Scope:** observation (backtest/paper parity). The live trading path is unchanged: the runner's threshold moved into a shared helper with identical values. No strategy, sizer default or risk-middleware change.

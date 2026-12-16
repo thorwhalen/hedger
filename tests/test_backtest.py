@@ -49,3 +49,23 @@ def test_backtest_skips_dust_rebalances_like_live():
     n_all, n_live = len(every_drift.trades), len(like_live.trades)
     assert n_live >= 1  # the entry is still taken
     assert n_live < n_all  # sub-threshold rebalances are skipped
+
+
+def test_backtest_fee_can_depend_on_the_symbol():
+    """A per-symbol fee charges crypto and spares equities (Alpaca's schedule)."""
+    from dataclasses import replace
+
+    from hedger.execution.brokers import alpaca_fee_bps
+
+    eq = Symbol("FAKE", AssetClass.EQUITY)
+    cr = Symbol("FAKE/USD", AssetClass.CRYPTO)
+    eq_bars = _synth_bars(120)
+    bars = {eq: eq_bars, cr: [replace(b, symbol=cr) for b in eq_bars]}
+    strat = get("sma_crossover")
+    trades = backtest_simple(strat, bars, fee_bps=alpaca_fee_bps).trades
+    assert len(trades) > 0
+    by_sym = trades.groupby("symbol")["fee"].sum()
+    assert by_sym[str(eq)] == 0.0
+    assert by_sym[str(cr)] > 0.0
+    flat = backtest_simple(strat, bars).trades.groupby("symbol")["fee"].sum()
+    assert flat[str(eq)] > 0.0  # the default flat 5 bps is unchanged

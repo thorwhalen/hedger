@@ -41,17 +41,42 @@ from hedger.util import get_logger
 # ---------------------------------------------------------------------------
 
 
+def alpaca_fee_bps(symbol: Symbol, *, crypto_bps: float = 25.0, other_bps: float = 0.0) -> float:
+    """Alpaca's per-side fee in basis points for ``symbol``.
+
+    Alpaca charges equities and ETFs no commission, and crypto pairs a fee
+    (0.25% at the lowest volume tier, paid in kind on buys). Pass it as a
+    :class:`PaperBroker` ``fee_bps`` so a backtest pays what the paper
+    account pays.
+
+    >>> alpaca_fee_bps(Symbol('BTC/USD', AssetClass.CRYPTO))
+    25.0
+    >>> alpaca_fee_bps(Symbol('SPY', AssetClass.EQUITY))
+    0.0
+    """
+    return crypto_bps if symbol.asset_class is AssetClass.CRYPTO else other_bps
+
+
 @dataclass
 class PaperBroker:
     """In-memory broker that fills market orders against a price oracle.
 
     `price_fn(symbol) -> float` injects a price source so the same code runs
     in backtest (price = bar close) and live paper (price = latest quote).
+
+    `fee_bps` is either one rate for every symbol or a function of the
+    symbol (e.g. :func:`alpaca_fee_bps`).
+
+    >>> b = PaperBroker(fee_bps=alpaca_fee_bps, slippage_bps=0.0, price_fn=lambda s: 100.0)
+    >>> _ = b.submit(Order(Symbol('BTC/USD', AssetClass.CRYPTO), Side.BUY, 1.0))
+    >>> _ = b.submit(Order(Symbol('SPY', AssetClass.EQUITY), Side.BUY, 1.0))
+    >>> [f.fee for f in b.fills()]
+    [0.25, 0.0]
     """
 
     name: str = "paper"
     starting_cash: float = 100_000.0
-    fee_bps: float = 5.0  # 0.05% per side, tune to your venue
+    fee_bps: float | Callable[[Symbol], float] = 5.0  # 0.05% per side, tune to your venue
     slippage_bps: float = 2.0  # 0.02% adverse move on market orders
 
     cash: float = field(init=False)
@@ -78,7 +103,8 @@ class PaperBroker:
             raise RuntimeError(f"PaperBroker has no price for {order.symbol}")
         slip = px * self.slippage_bps / 10_000
         fill_px = px + slip if order.side is Side.BUY else px - slip
-        fee = abs(order.qty) * fill_px * self.fee_bps / 10_000
+        bps = self.fee_bps(order.symbol) if callable(self.fee_bps) else self.fee_bps
+        fee = abs(order.qty) * fill_px * bps / 10_000
         notional = order.qty * fill_px
         self.cash -= notional + fee if order.side is Side.BUY else -notional + fee  # noqa: E501
         # equivalent: cash -= signed_notional + fee
