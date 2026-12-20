@@ -14,6 +14,7 @@ from hedger.backtest import backtest_simple
 from hedger.base import AssetClass, Symbol
 from hedger.config import load_config
 from hedger.data.sources import make_source
+from hedger.execution.brokers import fee_schedule
 from hedger.install import install as install_cmd, where_keys as where_keys_cmd
 from hedger.live import make_runner, run_scheduler
 from hedger.reflection import reflect as reflect_cycle
@@ -91,12 +92,20 @@ def backtest(
     timeframe: str = "1d",
     days: int = 365,
     source: str = "alpaca",
+    fees: str = "broker",
+    config: str | None = None,
 ) -> str:
     """Backtest a registered strategy. Symbols comma-separated.
+
+    ``fees`` defaults to ``broker``: the fee schedule of the broker in
+    ``config.toml`` (Alpaca: 0 bps on equities, 25 bps on crypto). Pass a
+    broker name or a flat number of basis points (e.g. ``--fees=5``) to
+    override it; see :func:`hedger.execution.brokers.fee_schedule`.
 
     Example:
         hedger backtest --strategy=sma_crossover --symbols=AAPL,MSFT --days=180
     """
+    fee_bps = fee_schedule(load_config(config).broker.name if fees == "broker" else fees)
     src = make_source(source)
     end = datetime.now(tz=timezone.utc)
     if source == "alpaca":
@@ -108,7 +117,7 @@ def backtest(
         sym = Symbol(ticker=t.strip(), asset_class=ac)
         bars_by_sym[sym] = list(src.bars(sym, start=start, end=end, timeframe=timeframe))
     strat = get(strategy)
-    res = backtest_simple(strat, bars_by_sym)
+    res = backtest_simple(strat, bars_by_sym, fee_bps=fee_bps)
     return json.dumps(res.summary(), indent=2)
 
 

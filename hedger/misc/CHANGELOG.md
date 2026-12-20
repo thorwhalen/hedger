@@ -6,6 +6,36 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-20 — `hedger backtest` charges the configured broker's fees by default
+
+**Scope:** observation (backtest/paper parity). Nothing on the live path changes: the runner, the sizer, the strategies and the risk middleware are untouched. `backtest_simple`'s own default (flat 5 bps) is unchanged, so library callers get the same numbers as before; only the CLI command's default moves.
+
+**Changed:** `hedger/execution/brokers.py` (new `fee_schedule(spec, *, default_bps=5.0)`, with doctests: an `alpaca` or `alpaca:*` broker name gives `alpaca_fee_bps`, a number gives a flat rate, any other name gives the flat default). `hedger/tools.py` (`backtest` gains `fees="broker"` and `config=None`: by default it reads the broker from `config.toml` and passes its schedule as `fee_bps`; `--fees=5` restores the old flat rate). `tests/test_backtest.py` (one test: with `alpaca:paper` configured a crypto-only backtest ends below `--fees=5`, which ends below `--fees=0`; it fails on the old code).
+
+**Why:** TODO 1 from 2026-12-16. The previous cycle added `alpaca_fee_bps` but `hedger backtest`, the command every cycle runs for its metrics block, still charged a flat 5 bps on everything. Alpaca charges SPY/QQQ nothing and BTC 0.25% in kind, which is exactly the drift the brief keeps labelling `in_kind_fee`. CLI numbers now describe the configured venue, and the flat rate is one flag away.
+
+**Metrics (90-day backtest via the CLI, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source, same window):**
+- Before (`--fees=5`, the old default): sharpe=-0.587, mdd=-9.13%, n_trades=292, final NAV 93,292
+- After (default, `alpaca:paper` schedule): sharpe=-0.591, mdd=-9.15%, n_trades=292, final NAV 93,246
+
+The after run is slightly worse because it is more honest, the same delta as on 2026-12-16 (the change from -0.705 then is the moving window). `pytest --doctest-modules hedger tests` green (283 passed, 1 skipped). `grep risk_budget hedger/` unchanged.
+
+**Learned today (from the brief):**
+- **A weekend window, BTC alone:** 23 signals (hour 22 is the window edge), 18 decisions, all at the 10% target with score 1.0. Six fills (four buys, two trims) as BTC moved between about 46.3k and 47.1k: round-the-cap churn, each buy paying the 0.25% in-kind fee. Question 4 again; its sweep table (2026-12-16) still says a 1%-of-NAV band would remove almost all of it.
+- **All four drifts are the in-kind fee** (implied rate 0.00250), `n_unexplained_drifts` = 0. No fee rows journalled in the window (Alpaca's CFEE lag), no news, no unfilled orders, no failed reflections.
+
+**Watch tomorrow:**
+- Nothing on the live path changes. The next cycle's CLI backtest numbers use Alpaca's schedule by default; compare them with this entry's "after" row, not with older entries' flat-5-bps rows.
+
+**TODO (next cycles, in priority order):**
+1. After Question 7: pin `feed=` and/or add a `sessions=` filter to `AlpacaSource.bars`, and backtest both shapes.
+2. Runner: skip float-noise re-journalling of stale bars while the market is closed.
+3. Journal `fetch_failed` in the runner, then count it per symbol in the brief.
+4. Let `hedger backtest` take `--min-trade-frac` so a Question 4 band can be checked from the CLI.
+5. Carried over: Questions 3, 4, 5 and 7.
+
+---
+
 ## 2026-12-16 — The backtest can charge Alpaca's fees per symbol, and Question 4 gets its sweep table
 
 **Scope:** observation (backtest/paper parity). The default flat 5 bps is unchanged, so every existing backtest gives the same numbers. Nothing on the live path changes: the live broker is `alpaca:paper`, not `PaperBroker`. No strategy, sizer default or risk-middleware change.

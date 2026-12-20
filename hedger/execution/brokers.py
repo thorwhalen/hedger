@@ -57,6 +57,35 @@ def alpaca_fee_bps(symbol: Symbol, *, crypto_bps: float = 25.0, other_bps: float
     return crypto_bps if symbol.asset_class is AssetClass.CRYPTO else other_bps
 
 
+DEFAULT_FEE_BPS = 5.0  # PaperBroker's flat default, for venues with no schedule
+
+
+def fee_schedule(
+    spec: str | float, *, default_bps: float = DEFAULT_FEE_BPS
+) -> float | Callable[[Symbol], float]:
+    """Resolve a fee spec to a ``fee_bps`` value for :class:`PaperBroker`.
+
+    ``spec`` is a broker name as in ``config.toml`` (any ``alpaca`` or
+    ``alpaca:*`` name gives :func:`alpaca_fee_bps`), a number of basis
+    points (or its string form), or any other broker name, which gets the
+    flat ``default_bps``.
+
+    >>> fee_schedule('alpaca:paper') is alpaca_fee_bps
+    True
+    >>> fee_schedule('12.5'), fee_schedule(3), fee_schedule('paper')
+    (12.5, 3.0, 5.0)
+    """
+    if isinstance(spec, (int, float)):
+        return float(spec)
+    s = spec.strip()
+    if s.split(":", 1)[0].lower() == "alpaca":
+        return alpaca_fee_bps
+    try:
+        return float(s)
+    except ValueError:
+        return default_bps
+
+
 @dataclass
 class PaperBroker:
     """In-memory broker that fills market orders against a price oracle.
