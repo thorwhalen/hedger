@@ -69,3 +69,37 @@ def test_backtest_fee_can_depend_on_the_symbol():
     assert by_sym[str(cr)] > 0.0
     flat = backtest_simple(strat, bars).trades.groupby("symbol")["fee"].sum()
     assert flat[str(eq)] > 0.0  # the default flat 5 bps is unchanged
+
+
+def test_cli_backtest_charges_the_configured_brokers_fees(monkeypatch, tmp_path):
+    """``hedger backtest`` prices trades with the configured broker's schedule.
+
+    With ``alpaca:paper`` configured the crypto pair pays Alpaca's 0.25% and
+    ``--fees=5`` restores the old flat rate, so the runs end on different NAVs.
+    """
+    import json
+
+    from hedger import tools
+
+    crypto = Symbol("FAKE/USD", AssetClass.CRYPTO)
+    bars = [replace_symbol(b, crypto) for b in _synth_bars(120)]
+
+    class _Src:
+        def bars(self, sym, **kw):
+            return iter(bars)
+
+    monkeypatch.setattr(tools, "make_source", lambda spec: _Src())
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[broker]\nname = "alpaca:paper"\n')
+    common = dict(symbols="FAKE/USD", source="test", config=str(cfg))
+    by_broker = json.loads(tools.backtest(**common))
+    flat = json.loads(tools.backtest(**common, fees="5"))
+    zero = json.loads(tools.backtest(**common, fees="0"))
+    assert min(r["n_trades"] for r in (by_broker, flat, zero)) >= 1
+    assert by_broker["final_nav"] < flat["final_nav"] < zero["final_nav"]
+
+
+def replace_symbol(bar: Bar, sym: Symbol) -> Bar:
+    from dataclasses import replace
+
+    return replace(bar, symbol=sym)
