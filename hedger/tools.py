@@ -8,6 +8,7 @@ to `_dispatch_funcs`.
 import json
 import sys
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 
 from hedger.backtest import backtest_simple
@@ -15,6 +16,7 @@ from hedger.base import AssetClass, Symbol
 from hedger.config import load_config
 from hedger.data.sources import make_source
 from hedger.execution.brokers import fee_schedule
+from hedger.execution.sizing import min_trade_notional
 from hedger.install import install as install_cmd, where_keys as where_keys_cmd
 from hedger.live import make_runner, run_scheduler
 from hedger.reflection import reflect as reflect_cycle
@@ -93,6 +95,7 @@ def backtest(
     days: int = 365,
     source: str = "alpaca",
     fees: str = "broker",
+    min_trade_frac: float | None = None,
     config: str | None = None,
 ) -> str:
     """Backtest a registered strategy. Symbols comma-separated.
@@ -101,6 +104,11 @@ def backtest(
     ``config.toml`` (Alpaca: 0 bps on equities, 25 bps on crypto). Pass a
     broker name or a flat number of basis points (e.g. ``--fees=5``) to
     override it; see :func:`hedger.execution.brokers.fee_schedule`.
+
+    ``min_trade_frac`` sets the dust threshold as a fraction of NAV: a
+    rebalance smaller than ``max($1, min_trade_frac * nav)`` is skipped. The
+    default (``None``) keeps the live runner's threshold; ``--min-trade-frac=0.01``
+    previews a rebalance band of one percent of NAV without touching live trading.
 
     Example:
         hedger backtest --strategy=sma_crossover --symbols=AAPL,MSFT --days=180
@@ -117,7 +125,10 @@ def backtest(
         sym = Symbol(ticker=t.strip(), asset_class=ac)
         bars_by_sym[sym] = list(src.bars(sym, start=start, end=end, timeframe=timeframe))
     strat = get(strategy)
-    res = backtest_simple(strat, bars_by_sym, fee_bps=fee_bps)
+    extra = {}
+    if min_trade_frac is not None:
+        extra["min_trade"] = partial(min_trade_notional, nav_frac=float(min_trade_frac))
+    res = backtest_simple(strat, bars_by_sym, fee_bps=fee_bps, **extra)
     return json.dumps(res.summary(), indent=2)
 
 
