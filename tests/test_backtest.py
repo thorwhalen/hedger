@@ -99,6 +99,35 @@ def test_cli_backtest_charges_the_configured_brokers_fees(monkeypatch, tmp_path)
     assert by_broker["final_nav"] < flat["final_nav"] < zero["final_nav"]
 
 
+def test_cli_backtest_min_trade_frac_widens_the_rebalance_band(monkeypatch, tmp_path):
+    """``--min-trade-frac`` skips rebalances below that fraction of NAV.
+
+    A wide band trades strictly less than the live default, and the default
+    matches passing the live runner's own ``nav_frac`` explicitly.
+    """
+    import json
+
+    from hedger import tools
+
+    crypto = Symbol("FAKE/USD", AssetClass.CRYPTO)
+    bars = [replace_symbol(b, crypto) for b in _synth_bars(120)]
+
+    class _Src:
+        def bars(self, sym, **kw):
+            return iter(bars)
+
+    monkeypatch.setattr(tools, "make_source", lambda spec: _Src())
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[broker]\nname = "alpaca:paper"\n')
+    common = dict(symbols="FAKE/USD", source="test", config=str(cfg))
+    default = json.loads(tools.backtest(**common))
+    live = json.loads(tools.backtest(**common, min_trade_frac=0.0005))
+    none = json.loads(tools.backtest(**common, min_trade_frac=0.0))
+    wide = json.loads(tools.backtest(**common, min_trade_frac=0.05))
+    assert default == live
+    assert wide["n_trades"] < none["n_trades"]
+
+
 def replace_symbol(bar: Bar, sym: Symbol) -> Bar:
     from dataclasses import replace
 

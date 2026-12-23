@@ -6,6 +6,36 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-23 — `hedger backtest --min-trade-frac` previews a rebalance band from the CLI
+
+**Scope:** observation (backtest tooling). Nothing on the live path changes: the runner, sizer, strategies and risk middleware are untouched, and the CLI default keeps the live runner's dust threshold, so `hedger backtest` with no new flag gives the same numbers as before.
+
+**Changed:** `hedger/tools.py` (`backtest` gains the keyword `min_trade_frac=None`; when set it passes `partial(min_trade_notional, nav_frac=...)` as `backtest_simple`'s `min_trade`). `tests/test_backtest.py` (one test: the default equals `--min-trade-frac=0.0005`, the live value, and a wide band trades less than no band; it fails on the old code).
+
+**Why:** TODO 4 from 2026-12-20, and today's brief again: BTC alone made 10 fills (6 buys, 4 trims) churning around its 10% cap as the price moved between about 46.3k and 49.2k, each buy paying the 0.25% in-kind fee. Question 4 (a rebalance band) has had its evidence since 2026-12-16, but rechecking it needed Python. Now any cycle, or the owner, can run it from the CLI. (A `%` in a CLI docstring breaks argparse's `--help`; the CLI surface test caught it.)
+
+**Metrics (90-day backtest via the CLI, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source, Alpaca fees, same window):**
+- Before (default, the live threshold): sharpe=-0.565, mdd=-9.15%, n_trades=301, final NAV 93,455
+- After (default): identical by construction
+- Band sweep with the new flag: `0.0025` 36 trades, sharpe -0.566, mdd -9.16%; `0.005` 17, -0.563, -9.12%; **`0.01` 7, -0.561, -9.02%, NAV 93,627**; `0.02` 5, -0.565, -8.90%.
+
+The 1%-of-NAV band again improves both risk metrics and removes 98% of trades, the same answer as the 2026-12-16 table on a later window. `pytest --doctest-modules hedger tests` green (284 passed, 1 skipped). `grep risk_budget hedger/` unchanged.
+
+**Learned today (from the brief):**
+- **A weekday, but only BTC traded:** 67 signals (22 SPY, 22 QQQ, 23 BTC), 24 decisions, 10 orders, 10 fills, all BTC. SPY and QQQ had no fills.
+- **All six drifts are the in-kind fee** (implied rate 0.00250), `n_unexplained_drifts` = 0. Six fee rows were journalled (CFEE posting continues), no news, no unfilled orders, no failed reflections.
+
+**Watch tomorrow:**
+- Nothing on the live path changes. To recheck Question 4 on any window: `hedger backtest --strategy sma_crossover --symbols SPY,QQQ,BTC/USD --days 90 --timeframe 1h --min-trade-frac 0.01`.
+
+**TODO (next cycles, in priority order):**
+1. After Question 7: pin `feed=` and/or add a `sessions=` filter to `AlpacaSource.bars`, and backtest both shapes.
+2. Runner: skip float-noise re-journalling of stale bars while the market is closed.
+3. Journal `fetch_failed` in the runner, then count it per symbol in the brief.
+4. Carried over: Questions 3, 4 (now one CLI flag to recheck), 5 and 7.
+
+---
+
 ## 2026-12-20 — `hedger backtest` charges the configured broker's fees by default
 
 **Scope:** observation (backtest/paper parity). Nothing on the live path changes: the runner, the sizer, the strategies and the risk middleware are untouched. `backtest_simple`'s own default (flat 5 bps) is unchanged, so library callers get the same numbers as before; only the CLI command's default moves.
