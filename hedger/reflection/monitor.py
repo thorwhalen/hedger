@@ -25,6 +25,9 @@ orchestrator and the reflection-cycle skill):
     "n_unexplained_drifts": int,   # drifts NOT explained by the crypto fee
     "fees": {"n": int, "usd": float, "asset_qty": {sym: float}},  # journalled
                                    # fee activities in window (posted late)
+    "fetch_failures": {"SYM": {"n": int, "last_ts": iso, "last_error": str}},
+                                   # ticks whose bar fetch failed, so the
+                                   # strategy skipped the symbol ({} = none)
     "recent_reflections": [{...}], # last N sessions (not windowed), oldest
                                    # first; summary_tail only when not "ok"
     "n_failed_reflections": int,   # of those, how many are not "ok"
@@ -173,6 +176,28 @@ def _fee_summary(fees: list[dict]) -> dict:
             asset_qty[f["symbol"]] = asset_qty.get(f["symbol"], 0.0) + float(f["qty"])
     usd = round(sum((float(f.get("usd") or 0.0) for f in fees), 0.0), 4)
     return {"n": len(fees), "usd": usd, "asset_qty": asset_qty}
+
+
+FETCH_ERROR_CHARS = 200  # how much of a failed fetch's error message to keep
+
+
+def _fetch_failure_summary(rows: list[dict], *, error_chars: int = FETCH_ERROR_CHARS) -> dict:
+    """Count failed bar fetches per symbol, with the latest one's time and error.
+
+    >>> _fetch_failure_summary([
+    ...     {"symbol": "default:BTC/USD", "ts": "2026-12-27T10:37:32+00:00", "error": "B"},
+    ...     {"symbol": "default:BTC/USD", "ts": "2026-12-27T02:37:32+00:00", "error": "A"}])
+    {'default:BTC/USD': {'n': 2, 'last_ts': '2026-12-27T10:37:32+00:00', 'last_error': 'B'}}
+    >>> _fetch_failure_summary([])
+    {}
+    """
+    out: dict[str, dict] = {}
+    for r in sorted(rows, key=lambda r: r["ts"]):
+        d = out.setdefault(r["symbol"], {"n": 0})
+        d["n"] += 1
+        d["last_ts"] = r["ts"]
+        d["last_error"] = str(r.get("error") or "")[:error_chars]
+    return out
 
 
 REFLECTION_TAIL_CHARS = 300  # how much of a failed session's summary to keep
@@ -371,6 +396,11 @@ def daily_brief(
         for v in _safe_values(mall, "fees")
         if isinstance(v, dict) and _in_window(v.get("ts"), start, end)
     ]
+    fetch_failures = [
+        v
+        for v in _safe_values(mall, "fetch_failures")
+        if isinstance(v, dict) and _in_window(v.get("ts"), start, end)
+    ]
     latest_snapshot = _latest_positions_snapshot(mall)
     latest_positions = (latest_snapshot or {}).get("positions", [])
     reflections = _recent_reflections(
@@ -393,6 +423,7 @@ def daily_brief(
         "position_drifts": position_drifts[:20],
         "n_unexplained_drifts": sum(d["cause"] == "unexplained" for d in position_drifts),
         "fees": _fee_summary(fees),
+        "fetch_failures": _fetch_failure_summary(fetch_failures),
         "recent_reflections": reflections,
         "n_failed_reflections": sum(r["status"] != "ok" for r in reflections),
         "latest_positions": latest_positions,

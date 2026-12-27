@@ -315,7 +315,7 @@ def mall(root: str | Path | None = None) -> dict[str, MutableMapping]:
     >>> import tempfile
     >>> m = mall(tempfile.mkdtemp())
     >>> sorted(m.keys())
-    ['bars', 'decisions', 'drifts', 'fees', 'fills', 'news', 'orders', 'positions', 'reflections', 'signals']
+    ['bars', 'decisions', 'drifts', 'fees', 'fetch_failures', 'fills', 'news', 'orders', 'positions', 'reflections', 'signals']
     """
     if root is None:
         from hedger._paths import data_dir
@@ -329,6 +329,7 @@ def mall(root: str | Path | None = None) -> dict[str, MutableMapping]:
         "orders": JsonlStore(root / "orders.jsonl"),
         "fills": JsonlStore(root / "fills.jsonl"),
         "fees": JsonlStore(root / "fees.jsonl"),  # broker fee activities, keyed by id
+        "fetch_failures": JsonlStore(root / "fetch_failures.jsonl"),  # (tick_ts, symbol)
         "news": JsonlStore(root / "news.jsonl"),
         "positions": JsonlStore(root / "positions.jsonl"),
         "drifts": JsonlStore(root / "drifts.jsonl"),
