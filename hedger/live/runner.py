@@ -471,6 +471,22 @@ class Runner:
         merged = [seen[k] for k in sorted(seen)]
         return merged
 
+    def _journal_fetch_failure(self, symbol: Symbol, error: Exception, *, tick_ts: str) -> None:
+        """Best-effort: record a failed bar fetch in ``mall["fetch_failures"]``.
+
+        A failed fetch makes the strategy skip the symbol for that tick, so the
+        brief counts these rows. Observation only: nothing on the trading path
+        reads them, and a missing slot or failed write never fails the tick.
+        """
+        try:
+            self.mall["fetch_failures"][(tick_ts, str(symbol))] = {
+                "ts": tick_ts,
+                "symbol": str(symbol),
+                "error": f"{type(error).__name__}: {error}",
+            }
+        except Exception as e:
+            log.warning("fetch_failure_journal_failed", error=f"{type(e).__name__}: {e}")
+
     def pending_qty(self) -> dict[Symbol, float]:
         """Signed quantity per symbol still working at the broker (buys +, sells -).
 
@@ -508,6 +524,7 @@ class Runner:
                 bars[s] = self.fetch_window(s)
             except Exception as e:
                 log.warning("fetch_failed", symbol=str(s), error=str(e))
+                self._journal_fetch_failure(s, e, tick_ts=tick_ts)
                 bars[s] = []
 
         # 1. Strategy

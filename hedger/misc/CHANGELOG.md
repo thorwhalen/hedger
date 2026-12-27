@@ -6,6 +6,35 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/), 
 
 ---
 
+## 2026-12-27 — Failed bar fetches are journalled and counted per symbol in the brief
+
+**Scope:** observation (runner journal and reflection brief). No strategy, sizer, broker or risk-middleware change; nothing on the trading path reads the new store, and a failed journal write never fails the tick.
+
+**Changed:** `hedger/data/stores.py` (new mall slot `fetch_failures`). `hedger/live/runner.py` (`_journal_fetch_failure`, called where `fetch_failed` was only logged). `hedger/reflection/monitor.py` (the brief gains `fetch_failures`: per symbol, the count, latest time and latest error; `{}` when there were none). `tests/test_runner_orders.py` (two tests: a failing source submits nothing and shows up in the brief; a mall without the slot still completes the tick).
+
+**Why:** The oldest carried TODO. A failed fetch makes the strategy skip that symbol for the tick, but the brief never said so. Today's brief shows 23 BTC signals for 24 hours, and telling a harmless window edge from a missed fetch still meant grepping the service log, as in November when rate limiting dropped hourly signals. Now an empty `fetch_failures` answers it. This took three source files, not two: slot, writer, reader.
+
+**Metrics (90-day backtest via the CLI, sma_crossover, SPY/QQQ/BTC/USD, 1h, alpaca source, Alpaca fees):**
+- Before: sharpe=-0.500, mdd=-9.15%, n_trades=314, final NAV 94,168
+- After:  identical (observation only)
+
+`pytest` with doctests green (287 passed, 1 skipped). `grep risk_budget hedger/` unchanged.
+
+**Learned today (from the brief):**
+- **A weekend window, BTC alone:** 23 signals (hour 22 is the window edge; the service log has no `fetch_failed` since 12-23), 9 decisions, 3 fills. BTC crossed up at the 13:00 bar after scoring 0.0 all morning; it was held throughout (Question 5).
+- **Churn around the cap again:** two trims near 50k, then a buy at 49.5k an hour after the second trim (Question 4).
+- **The one drift is the in-kind fee** (implied rate 0.00250), `n_unexplained_drifts` = 0. No fee rows, news, unfilled orders or failed reflections.
+
+**Watch tomorrow:**
+- Needs a `serve` restart: until then the brief has no `fetch_failures` key. After it, expect `{}`; any count means that symbol was skipped for that many ticks.
+
+**TODO (next cycles, in priority order):**
+1. After Question 7: pin `feed=` and/or add a `sessions=` filter to `AlpacaSource.bars`, and backtest both shapes.
+2. Runner: skip float-noise re-journalling of stale bars while the market is closed.
+3. Carried over: Questions 3, 4, 5 and 7.
+
+---
+
 ## 2026-12-23 — `hedger backtest --min-trade-frac` previews a rebalance band from the CLI
 
 **Scope:** observation (backtest tooling). Nothing on the live path changes: the runner, sizer, strategies and risk middleware are untouched, and the CLI default keeps the live runner's dust threshold, so `hedger backtest` with no new flag gives the same numbers as before.

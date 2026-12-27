@@ -12,6 +12,7 @@ from hedger.config import Config, DataConfig
 from hedger.data.stores import mall
 from hedger.execution.brokers import PaperBroker
 from hedger.live.runner import Runner
+from hedger.reflection.monitor import daily_brief
 
 BTC = Symbol("BTC/USD", AssetClass.CRYPTO)
 NAV = 100_000.0
@@ -83,3 +84,31 @@ def test_a_broker_without_open_orders_still_works():
     broker.open_orders = None  # type: ignore[assignment]  # as if absent
     runner = _runner(broker)
     assert runner.pending_qty() == {}
+
+
+class _FailingSource(_Source):
+    def bars(self, symbol, *, start, end, timeframe):
+        raise ConnectionError("too many requests")
+
+
+def test_failed_fetch_is_journalled_and_counted_in_the_brief():
+    """A failed bar fetch submits nothing, and the brief says which symbol missed a tick."""
+    broker = _Broker()
+    runner = _runner(broker)
+    assert runner.tick()["n_signals"] == 1
+    assert daily_brief(runner.mall)["fetch_failures"] == {}
+
+    broker.submitted.clear()
+    runner.source = _FailingSource()
+    runner.tick()
+    assert broker.submitted == []
+    summary = daily_brief(runner.mall)["fetch_failures"]["default:BTC/USD"]
+    assert summary["n"] == 1
+    assert summary["last_error"] == "ConnectionError: too many requests"
+
+
+def test_failed_fetch_without_a_journal_slot_does_not_fail_the_tick():
+    runner = _runner(_Broker())
+    del runner.mall["fetch_failures"]
+    runner.source = _FailingSource()
+    assert runner.tick()["n_orders_submitted"] == 0
